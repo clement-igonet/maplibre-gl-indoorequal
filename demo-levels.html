@@ -61,7 +61,11 @@
         pitch: 62,
         bearing: -25,
         maxPitch: 85,
-        hash: true
+        hash: true,
+        attributionControl: {
+          customAttribution: '<a href="https://indoorequal.org/">&copy; indoor=</a> ' +
+            '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>'
+        }
       });
       map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
 

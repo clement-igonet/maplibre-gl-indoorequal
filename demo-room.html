@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>get_poi room fallback — before / after</title>
+    <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no">
+    <script src="https://unpkg.com/maplibre-gl@v5.0.0/dist/maplibre-gl.js"></script>
+    <script src="./dist/maplibre-gl-indoorequal.umd.min.js"></script>
+    <link href="https://unpkg.com/maplibre-gl@v5.0.0/dist/maplibre-gl.css" rel="stylesheet">
+    <link href="./maplibre-gl-indoorequal.css" rel="stylesheet">
+    <style>
+      body { margin: 0; font: 13px/1.45 system-ui, sans-serif; }
+      #map { position: absolute; inset: 0 0 0 380px; }
+      #panel {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 380px;
+        box-sizing: border-box; padding: 14px; overflow-y: auto;
+        background: #fff; border-right: 1px solid #ddd;
+      }
+      h1 { font-size: 14px; margin: 0 0 4px; }
+      .sub { color: #666; font-size: 12px; margin: 0 0 12px; }
+      label { display: block; font-size: 12px; margin-top: 10px; }
+      input[type=text] { width: 100%; box-sizing: border-box; padding: 6px; font: 12px monospace; }
+      button { margin-top: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+      .box { margin-top: 12px; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; }
+      .box h2 { font-size: 12px; margin: 0; padding: 6px 8px; background: #f5f5f5; border-bottom: 1px solid #ddd; }
+      .box .status { padding: 6px 8px; font-weight: 600; }
+      .ok { color: #1a7f37; } .bad { color: #cf222e; } .wait { color: #888; font-weight: 400; }
+      pre { margin: 0; padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all;
+            background: #fafafa; max-height: 230px; overflow-y: auto; }
+      .samples button { margin: 4px 4px 0 0; padding: 3px 7px; font-size: 11px; }
+      .note { font-size: 11px; color: #666; margin-top: 12px; }
+      .verdict { margin-top: 12px; padding: 8px; border-radius: 4px; font-size: 12px;
+                 background: #f5f5f5; border: 1px solid #ddd; }
+      .verdict.fixed { background: #e6f4ea; border-color: #9ad3ab; color: #14532d; }
+      .verdict.same  { background: #eef2ff; border-color: #b9c2f0; color: #24306b; }
+      .verdict.broken{ background: #fdeaea; border-color: #f0b9b9; color: #7a1c1c; }
+    </style>
+  </head>
+  <body>
+    <div id="panel">
+      <h1>get_poi room fallback</h1>
+      <p class="sub">indoorequal/indoorequal#57 — same id against production and the patched build.</p>
+
+      <label>OSM id
+        <input type="text" id="osmid" value="way:1079245871">
+      </label>
+      <button id="go">Compare</button>
+
+      <div class="samples">
+        <div style="margin-top:10px;font-size:12px">plain rooms (the bug):</div>
+        <button data-id="way:1079245871">Lesesaal</button>
+        <button data-id="way:1079245886">1079245886</button>
+        <button data-id="way:1079245892">1079245892</button>
+        <div style="margin-top:8px;font-size:12px">rooms with a poi tag (worked before):</div>
+        <button data-id="way:1079245872">Bibliothek</button>
+        <button data-id="way:1079245870">Pforte</button>
+      </div>
+
+      <div id="verdict" class="verdict">—</div>
+
+      <div class="box">
+        <h2>production — tiles.indoorequal.org</h2>
+        <div class="status wait" id="prod-status">—</div>
+        <pre id="prod-body"></pre>
+      </div>
+
+      <div class="box">
+        <h2>patched — localhost:47531</h2>
+        <div class="status wait" id="loc-status">—</div>
+        <pre id="loc-body"></pre>
+      </div>
+
+      <p class="note">A plain <code>indoor=room</code> is only in <code>osm_indoor_polygon</code>,
+      never in the poi tables, so production returns 404. The patch falls back to that table.
+      Rooms carrying a poi tag already worked, and still do.</p>
+    </div>
+    <div id="map"></div>
+
+    <script>
+      const LOCAL = 'http://localhost:47531/';
+      const PROD = 'https://tiles.indoorequal.org/';
+      const PROD_KEY = 'iek_VpPLmIcjE8vIQ7dVhFr3zw3lqTHj';
+
+      const map = new maplibregl.Map({
+        container: 'map',
+        style: {
+          version: 8,
+          glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+          sources: {},
+          layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9e6e1' } }]
+        },
+        center: [12.1444649, 54.0914887],
+        zoom: 19,
+        hash: true
+      });
+
+      // the local tile server needs no key, so the plugin is pointed straight at it
+      const indoorEqual = new IndoorEqual(map, { url: LOCAL });
+      map.addControl(indoorEqual);
+      indoorEqual.loadSprite('./sprite/indoorequal', { update: true });
+      map.on('sourcedata', () => {
+        ['indoor-poi-rank1', 'indoor-poi-rank2', 'indoor-name', 'indoor-transportation-poi']
+          .forEach(id => { if (map.getLayer(id)) map.setLayoutProperty(id, 'text-font', ['Noto Sans Regular']); });
+      });
+
+      let marker = null;
+
+      function show(prefix, status, body) {
+        const s = document.getElementById(prefix + '-status');
+        s.textContent = status.text;
+        s.className = 'status ' + status.cls;
+        document.getElementById(prefix + '-body').textContent = body || '';
+      }
+
+      async function probe(url, prefix) {
+        show(prefix, { text: 'loading…', cls: 'wait' }, '');
+        try {
+          const res = await fetch(url);
+          const text = await res.text();
+          show(prefix,
+               { text: `HTTP ${res.status}` + (res.ok ? '' : '  ← not found'), cls: res.ok ? 'ok' : 'bad' },
+               res.ok ? JSON.stringify(JSON.parse(text), null, 1) : text.slice(0, 300));
+          return res.ok ? JSON.parse(text) : null;
+        } catch (err) {
+          show(prefix, { text: 'request failed', cls: 'bad' }, String(err));
+          return null;
+        }
+      }
+
+      function verdict(id, prodOk, locOk) {
+        const el = document.getElementById('verdict');
+        if (!prodOk && locOk) {
+          el.className = 'verdict fixed';
+          el.innerHTML = `<b>${id}</b><br>production 404 &rarr; patched 200. This room was unreachable before; the fallback fixes it.`;
+        } else if (prodOk && locOk) {
+          el.className = 'verdict same';
+          el.innerHTML = `<b>${id}</b><br>200 on both. This room carries a poi tag, so it already worked &mdash; unchanged by the patch. This is the regression check.`;
+        } else if (prodOk && !locOk) {
+          el.className = 'verdict broken';
+          el.innerHTML = `<b>${id}</b><br>production 200 but patched 404 &mdash; the patch broke something.`;
+        } else {
+          el.className = 'verdict broken';
+          el.innerHTML = `<b>${id}</b><br>404 on both. Not in this local extract, or not an indoor feature.`;
+        }
+      }
+
+      async function compare() {
+        const id = document.getElementById('osmid').value.trim();
+        document.getElementById('verdict').className = 'verdict';
+        document.getElementById('verdict').textContent = `querying ${id}…`;
+        const [prod, feature] = await Promise.all([
+          probe(`${PROD}poi/${id}?key=${PROD_KEY}`, 'prod'),
+          probe(`${LOCAL}poi/${id}`, 'loc')
+        ]);
+        verdict(id, !!prod, !!feature);
+
+        if (!feature || !feature.geometry) return;
+        const [lng, lat] = feature.geometry.coordinates;
+        if (marker) marker.remove();
+        marker = new maplibregl.Marker({ color: '#cf222e' })
+          .setLngLat([lng, lat])
+          .setPopup(new maplibregl.Popup().setHTML(
+            `<b>${feature.properties.name || '(unnamed)'}</b><br>` +
+            `ref: ${(feature.properties.tags || {}).ref || '—'}<br>` +
+            `level: ${feature.properties.level}`))
+          .addTo(map);
+        marker.togglePopup();
+        if (feature.properties.level != null) indoorEqual.setLevel(String(feature.properties.level));
+        map.flyTo({ center: [lng, lat], zoom: 20, duration: 800 });
+      }
+
+      document.getElementById('go').addEventListener('click', compare);
+      document.querySelector('.samples').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-id]');
+        if (!b) return;
+        document.getElementById('osmid').value = b.dataset.id;
+        compare().catch(err => {
+          const el = document.getElementById('verdict');
+          el.className = 'verdict broken';
+          el.textContent = 'error: ' + err;
+        });
+      });
+
+      map.on('load', compare);
+    </script>
+  </body>
+</html>

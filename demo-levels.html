@@ -149,13 +149,6 @@
 
         indoorEqual.on('levelchange', (level) => { currentLevel = level; repaint(); });
 
-        // The plugin starts on the string '0' while the levels found in the data are
-        // numbers, so the initial filter matches nothing until a level is picked by hand.
-        indoorEqual.on('levelschange', (levels) => {
-          if (levels.length && !levels.includes(indoorEqual.level)) {
-            indoorEqual.setLevel(levels.includes(0) ? 0 : levels[levels.length - 1]);
-          }
-        });
 
         map.once('idle', () => {
           ['indoor-poi-rank1', 'indoor-poi-rank2', 'indoor-name']
